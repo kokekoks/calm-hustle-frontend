@@ -1,15 +1,16 @@
 import { useEffect, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useLocation, useNavigate, useParams } from "react-router-dom";
 import {
   Alert,
   Box,
   Button,
+  ButtonBase,
   Card,
   Chip,
   CircularProgress,
   Container,
   Divider,
-  Rating,
+  Snackbar,
   Typography,
 } from "@mui/material";
 import {
@@ -18,6 +19,9 @@ import {
   FlashOn as FlashOnIcon,
 } from "@mui/icons-material";
 import api from "../api/axios";
+import { useAuth } from "../context/useAuth";
+import { useCart } from "../context/useCart";
+import ProductReviews from "../components/ProductReviews";
 
 const FALLBACK_IMAGE = "https://placehold.co/600x600?text=No+Image";
 const availableSizes = ["S", "M", "L", "XL", "2XL"];
@@ -30,11 +34,16 @@ const formatPrice = (price) =>
 export default function ProductDetailsPage() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
+  const { isAdmin, isAuthenticated } = useAuth();
+  const { addItem } = useCart();
 
   const [product, setProduct] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [selectedSize, setSelectedSize] = useState("M");
+  const [activeImage, setActiveImage] = useState(0);
+  const [notice, setNotice] = useState("");
 
   useEffect(() => {
     let active = true;
@@ -45,13 +54,18 @@ export default function ProductDetailsPage() {
       try {
         const response = await api.get(`/products/${id}`);
         const data = response.data?.data ?? response.data;
-        if (active) setProduct(data);
-      } catch (err) {
         if (active) {
+          setProduct(data);
+          setActiveImage(0);
+        }
+      } catch (err) {
+        if (active && err.response?.status !== 401) {
           setProduct(null);
           setError(
             err.response?.status === 404
               ? "Product not found."
+              : err.response?.status === 403
+              ? "You are not allowed to view this product."
               : "Unable to load this product. Check the API connection."
           );
         }
@@ -83,7 +97,7 @@ export default function ProductDetailsPage() {
         <Button
           variant="contained"
           startIcon={<ArrowBackIcon />}
-          onClick={() => navigate("/")}
+          onClick={() => navigate("/products")}
         >
           Back to Products
         </Button>
@@ -93,11 +107,38 @@ export default function ProductDetailsPage() {
 
   const inStock = Number(product.stock) > 0;
 
+  const gallery =
+    Array.isArray(product.images) && product.images.length > 0
+      ? product.images.map((item) => item.url)
+      : product.image
+      ? [product.image]
+      : [];
+  const currentIndex = Math.min(activeImage, Math.max(gallery.length - 1, 0));
+  const mainImage = gallery[currentIndex] || FALLBACK_IMAGE;
+
+  const requireLogin = () => {
+    if (isAuthenticated) return false;
+    navigate("/login", { state: { from: location } });
+    return true;
+  };
+  const selectedImageUrl = gallery[currentIndex] || product.image;
+
+  const handleAddToCart = () => {
+    if (requireLogin()) return;
+    addItem({ ...product, image: selectedImageUrl }, 1, selectedSize);
+    setNotice(`${product.name} (${selectedSize}) added to cart.`);
+  };
+
+  const handleBuyNow = () => {
+    if (requireLogin()) return;
+    addItem({ ...product, image: selectedImageUrl }, 1, selectedSize);
+    navigate("/checkout");
+  };
   return (
     <Container maxWidth="lg" sx={{ py: 4 }}>
       <Button
         startIcon={<ArrowBackIcon />}
-        onClick={() => navigate("/")}
+        onClick={() => navigate("/products")}
         sx={{ mb: 3, textTransform: "none" }}
       >
         Back
@@ -117,32 +158,82 @@ export default function ProductDetailsPage() {
             gridTemplateColumns: { xs: "1fr", md: "1fr 1fr" },
           }}
         >
-          <Box
-            sx={{
-              position: "relative",
-              width: "100%",
-              height: { xs: "300px", md: "100%" },
-              minHeight: { md: "450px" },
-              backgroundColor: "#e2e8f0",
-            }}
-          >
+          <Box sx={{ display: "flex", flexDirection: "column", minWidth: 0 }}>
             <Box
-              component="img"
-              src={product.image || FALLBACK_IMAGE}
-              alt={product.name}
-              onError={(e) => {
-                e.currentTarget.onerror = null;
-                e.currentTarget.src = FALLBACK_IMAGE;
-              }}
               sx={{
-                position: "absolute",
-                inset: 0,
+                position: "relative",
                 width: "100%",
-                height: "100%",
-                objectFit: "cover",
-                display: "block",
+                flexGrow: 1,
+                height: { xs: "300px", md: "auto" },
+                minHeight: { md: "450px" },
+                backgroundColor: "#e2e8f0",
               }}
-            />
+            >
+              <Box
+                key={mainImage}
+                component="img"
+                src={mainImage}
+                alt={product.name}
+                onError={(e) => {
+                  e.currentTarget.onerror = null;
+                  e.currentTarget.src = FALLBACK_IMAGE;
+                }}
+                sx={{
+                  position: "absolute",
+                  inset: 0,
+                  width: "100%",
+                  height: "100%",
+                  objectFit: "cover",
+                  display: "block",
+                }}
+              />
+            </Box>
+
+            {gallery.length > 1 && (
+              <Box
+                sx={{
+                  display: "flex",
+                  gap: 1,
+                  flexWrap: "wrap",
+                  p: 1.5,
+                  backgroundColor: "#fff",
+                }}
+              >
+                {gallery.map((url, index) => {
+                  const selected = index === currentIndex;
+                  return (
+                    <ButtonBase
+                      key={`${url}-${index}`}
+                      onClick={() => setActiveImage(index)}
+                      aria-label={`Show image ${index + 1}`}
+                      aria-current={selected}
+                      sx={{
+                        width: 64,
+                        height: 64,
+                        borderRadius: 1,
+                        overflow: "hidden",
+                        border: "2px solid",
+                        borderColor: selected ? "text.primary" : "transparent",
+                        backgroundColor: "#e2e8f0",
+                        opacity: selected ? 1 : 0.8,
+                        "&:hover": { opacity: 1 },
+                      }}
+                    >
+                      <Box
+                        component="img"
+                        src={url}
+                        alt=""
+                        onError={(e) => {
+                          e.currentTarget.onerror = null;
+                          e.currentTarget.src = FALLBACK_IMAGE;
+                        }}
+                        sx={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+                      />
+                    </ButtonBase>
+                  );
+                })}
+              </Box>
+            )}
           </Box>
 
           <Box
@@ -174,13 +265,6 @@ export default function ProductDetailsPage() {
             <Typography variant="h5" fontWeight="bold" sx={{ mb: 2 }}>
               {formatPrice(product.price)}
             </Typography>
-
-            <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 2 }}>
-              <Rating value={5} precision={0.5} readOnly size="small" />
-              <Typography variant="body2" color="text.secondary">
-                (5 reviews)
-              </Typography>
-            </Box>
 
             <Box sx={{ mb: 2 }}>
               <Chip
@@ -238,38 +322,63 @@ export default function ProductDetailsPage() {
               </Typography>
             </Box>
 
-            <Box sx={{ display: "flex", gap: 2, flexWrap: "wrap" }}>
-              <Button
-                variant="outlined"
-                startIcon={<ShoppingCartIcon />}
-                sx={{
-                  borderRadius: "8px",
-                  textTransform: "none",
-                  px: 3,
-                  py: 1.2,
-                  fontWeight: "bold",
-                }}
-              >
-                ADD TO CART
-              </Button>
-              <Button
-                variant="contained"
-                color="secondary"
-                startIcon={<FlashOnIcon />}
-                sx={{
-                  borderRadius: "8px",
-                  textTransform: "none",
-                  px: 3,
-                  py: 1.2,
-                  fontWeight: "bold",
-                }}
-              >
-                BUY NOW
-              </Button>
-            </Box>
+            {!isAdmin && (
+              <Box sx={{ display: "flex", gap: 2, flexWrap: "wrap" }}>
+                <Button
+                  variant="outlined"
+                  startIcon={<ShoppingCartIcon />}
+                  onClick={handleAddToCart}
+                  disabled={!inStock}
+                  sx={{
+                    borderRadius: "8px",
+                    textTransform: "none",
+                    px: 3,
+                    py: 1.2,
+                    fontWeight: "bold",
+                  }}
+                >
+                  ADD TO CART
+                </Button>
+                <Button
+                  variant="contained"
+                  color="secondary"
+                  startIcon={<FlashOnIcon />}
+                  onClick={handleBuyNow}
+                  disabled={!inStock}
+                  sx={{
+                    borderRadius: "8px",
+                    textTransform: "none",
+                    px: 3,
+                    py: 1.2,
+                    fontWeight: "bold",
+                  }}
+                >
+                  BUY NOW
+                </Button>
+              </Box>
+            )}
+
+            {!isAdmin && !isAuthenticated && (
+              <Typography variant="caption" color="text.secondary" sx={{ mt: 1.5 }}>
+                You will be asked to log in before adding to cart or buying.
+              </Typography>
+            )}
           </Box>
         </Box>
       </Card>
+
+      <ProductReviews productId={product.product_id} />
+
+      <Snackbar
+        open={Boolean(notice)}
+        autoHideDuration={3000}
+        onClose={() => setNotice("")}
+        anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
+      >
+        <Alert onClose={() => setNotice("")} severity="success" variant="filled">
+          {notice}
+        </Alert>
+      </Snackbar>
     </Container>
   );
 }

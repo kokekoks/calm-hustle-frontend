@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import {
   Alert,
   Box,
@@ -20,6 +21,7 @@ import {
   getProducts,
   updateProduct as updateProductRequest,
 } from "../api/productApi";
+import { getRatingSummaries } from "../api/reviewApi";
 import { useAuth } from "../context/useAuth";
 import ProductCard from "../components/ProductCard";
 import ProductFormDialog from "../components/ProductFormDialog";
@@ -38,16 +40,17 @@ const getErrorMessage = (err, fallback) => {
 
 export default function ProductListPage() {
   const { user, isAdmin } = useAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  const search = searchParams.get("q") ?? "";
+  const selectedBrand = searchParams.get("brand") ?? "";
 
   const [products, setProducts] = useState([]);
-  const [categoryList, setCategoryList] = useState([]);
+  const [ratings, setRatings] = useState({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [search, setSearch] = useState("");
   const [notice, setNotice] = useState({ message: "", severity: "success" });
   const [reloadKey, setReloadKey] = useState(0);
-
-  const [selectedCategory, setSelectedCategory] = useState("All");
 
   const [formOpen, setFormOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState(null);
@@ -63,15 +66,14 @@ export default function ProductListPage() {
 
     async function fetchData() {
       try {
-        const [productsBody, categoriesResponse] = await Promise.all([
+        const [productsBody, ratingMap] = await Promise.all([
           getProducts(),
-          api.get("/categories"),
+          getRatingSummaries().catch(() => ({})),
         ]);
         const productData = unwrap(productsBody);
-        const categoryData = unwrap(categoriesResponse.data);
         if (active) {
           setProducts(Array.isArray(productData) ? productData : []);
-          setCategoryList(Array.isArray(categoryData) ? categoryData : []);
+          setRatings(ratingMap ?? {});
           setError("");
         }
       } catch (err) {
@@ -171,7 +173,7 @@ export default function ProductListPage() {
       await api.post("/categories", { category_name: name });
       showNotice("Brand added successfully.");
       closeBrandDialog();
-      loadProducts();
+      window.dispatchEvent(new Event("brands:changed"));
     } catch (err) {
       setBrandError(getErrorMessage(err, "Unable to add brand. Please try again."));
     } finally {
@@ -179,21 +181,31 @@ export default function ProductListPage() {
     }
   };
 
-  const categories = [
-    "All",
-    ...categoryList.map((category) => category.category_name).filter(Boolean),
-  ];
+  const clearFilters = () => {
+    setSearchParams({});
+  };
 
-  const visibleProducts = products.filter((p) => {
+  const filteredProducts = products.filter((p) => {
     const matchesSearch = String(p.name ?? "")
       .toLowerCase()
       .includes(search.toLowerCase());
-    const matchesCategory =
-      selectedCategory === "All" ||
+    const matchesBrand =
+      selectedBrand === "" ||
       String(p.category?.category_name ?? "").toLowerCase() ===
-        selectedCategory.toLowerCase();
-    return matchesSearch && matchesCategory;
+        selectedBrand.toLowerCase();
+    return matchesSearch && matchesBrand;
   });
+
+  const filtersActive = search !== "" || selectedBrand !== "";
+
+  const countText = () => {
+    if (loading || error) return "";
+    const base = `${filteredProducts.length} of ${products.length} product${products.length === 1 ? "" : "s"}`;
+    const parts = [];
+    if (search) parts.push(`matching "${search}"`);
+    if (selectedBrand) parts.push(`in ${selectedBrand}`);
+    return parts.length > 0 ? `${base} ${parts.join(" ")}` : base;
+  };
 
   return (
     <Container maxWidth="lg" sx={{ py: 4 }}>
@@ -212,13 +224,20 @@ export default function ProductListPage() {
             Product Catalog
           </Typography>
           <Typography variant="body2" color="text.secondary">
-            Signed in as {user?.name} ({user?.role})
+                   {user ? `Signed in as ${user.name}` : "Browsing as guest"}
           </Typography>
         </Box>
         <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
-          <Button variant="outlined" onClick={loadProducts} disabled={loading}>
-            Refresh
-          </Button>
+        
+          {isAdmin && (
+            <Button
+              variant="outlined"
+              color="secondary"
+              onClick={() => setBrandOpen(true)}
+            >
+              + Add Brand
+            </Button>
+          )}
           {isAdmin && (
             <Button
               variant="contained"
@@ -233,33 +252,21 @@ export default function ProductListPage() {
         </Box>
       </Box>
 
-      <TextField
-        label="Search by product name"
-        value={search}
-        onChange={(e) => setSearch(e.target.value)}
-        fullWidth
-        sx={{ mb: 2, backgroundColor: "#fff", borderRadius: 1 }}
-      />
-
-      <Box sx={{ display: "flex", gap: 1, mb: 4, flexWrap: "wrap" }}>
-        {categories.map((cat) => (
-          <Button
-            key={cat}
-            variant={selectedCategory === cat ? "contained" : "outlined"}
-            onClick={() => setSelectedCategory(cat)}
-            sx={{ borderRadius: "20px", textTransform: "none" }}
-          >
-            {cat}
-          </Button>
-        ))}
-        {isAdmin && (
-          <Button
-            variant="outlined"
-            color="secondary"
-            onClick={() => setBrandOpen(true)}
-            sx={{ borderRadius: "20px", textTransform: "none", borderStyle: "dashed" }}
-          >
-            + Add Brand
+      <Box
+        sx={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          mb: 3,
+          minHeight: 36,
+        }}
+      >
+        <Typography variant="body2" color="text.secondary">
+          {countText()}
+        </Typography>
+        {filtersActive && (
+          <Button size="small" color="inherit" onClick={clearFilters}>
+            Clear filters
           </Button>
         )}
       </Box>
@@ -282,13 +289,13 @@ export default function ProductListPage() {
           {error}
         </Alert>
       )}
-      {!loading && !error && visibleProducts.length === 0 && (
+      {!loading && !error && filteredProducts.length === 0 && (
         <Alert severity="info">
-          No products found. Try a different search{isAdmin ? " or add a product" : ""}.
+          No products found. Try different filters{isAdmin ? " or add a product" : ""}.
         </Alert>
       )}
 
-      {!loading && !error && visibleProducts.length > 0 && (
+      {!loading && !error && filteredProducts.length > 0 && (
         <Box
           sx={{
             display: "grid",
@@ -300,11 +307,12 @@ export default function ProductListPage() {
             gap: 3,
           }}
         >
-          {visibleProducts.map((product) => (
+          {filteredProducts.map((product) => (
             <Box key={product.product_id} sx={{ minWidth: 0 }}>
               <ProductCard
                 product={product}
                 canManage={isAdmin}
+                rating={ratings[product.product_id]}
                 onEdit={(p) => {
                   setEditingProduct(p);
                   setFormOpen(true);
