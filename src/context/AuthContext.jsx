@@ -52,6 +52,18 @@ export default function AuthProvider({ children }) {
     }
   };
 
+  const updateUser = (changes) => {
+    setUser((current) => {
+      const next = { ...current, ...changes };
+      try {
+        localStorage.setItem("user", JSON.stringify(next));
+      } catch {
+        return next;
+      }
+      return next;
+    });
+  };
+
   const value = {
     user,
     token,
@@ -60,6 +72,7 @@ export default function AuthProvider({ children }) {
     login,
     register,
     logout,
+    updateUser,
   };
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
