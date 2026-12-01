@@ -15,6 +15,8 @@ E-commerce web app built with React, Vite and Material UI. It talks to the Larav
   -Zabala Clark Ken
   -Gumba Cashzandra
   -Montecalvo Charm
+  -Reveche Marlon Jr.
+  
  
 
 ## Related repository
